@@ -1,0 +1,21 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "review_vectors",
+  tags: ["semantic"],
+  description: "Review embeddings joined to review context, for semantic (meaning-based) search. Only embeddings that match the current text of each review are included."
+}
+
+SELECT
+  r.review_id,
+  r.review_date,
+  p.product_name,
+  p.category,
+  r.rating,
+  r.sentiment,
+  r.review_text,
+  e.embedding
+FROM ${ref("fact_review")} AS r
+JOIN ${ref("dim_product")} AS p USING (product_sk)
+JOIN ${ref("review_embeddings")} AS e
+  ON e.review_id = r.review_id AND e.review_lsn = r.review_lsn

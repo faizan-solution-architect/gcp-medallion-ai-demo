@@ -1,0 +1,80 @@
+config {
+  type: "operations",
+  schema: "silver",
+  name: "products_history",
+  hasOutput: true,
+  tags: ["silver"],
+  description: "SCD Type 2 history of products built from the daily FULL snapshot. Each snapshot is compared with the current versions: changed rows get a new version, rows missing from the snapshot are closed as 'delisted', new rows are added. A safety check stops the run if a snapshot is suspiciously small."
+}
+
+CREATE TABLE IF NOT EXISTS ${self()} (
+  product_id INT64,
+  name STRING,
+  brand STRING,
+  category STRING,
+  department STRING,
+  sku STRING,
+  cost NUMERIC,
+  retail_price NUMERIC,
+  distribution_center_id INT64,
+  attr_hash STRING,
+  valid_from TIMESTAMP,
+  valid_to TIMESTAMP,
+  is_current BOOL,
+  end_reason STRING,         -- 'changed' or 'delisted'
+  _batch_id STRING
+)
+CLUSTER BY product_id;
+
+FOR b IN (
+  SELECT batch_id, MAX(source_ts) AS snapshot_ts
+  FROM ${ref("stg_products")}
+  WHERE batch_id > (SELECT IFNULL(MAX(_batch_id), '') FROM ${self()})
+  GROUP BY batch_id
+  ORDER BY batch_id
+)
+DO
+  CREATE OR REPLACE TEMP TABLE snap AS
+  SELECT
+    product_id, name, brand, category, department, sku, cost, retail_price, distribution_center_id,
+    TO_HEX(MD5(TO_JSON_STRING(STRUCT(name, brand, category, department, sku, cost, retail_price)))) AS attr_hash
+  FROM ${ref("stg_products")}
+  WHERE batch_id = b.batch_id
+    AND ARRAY_LENGTH(dq_errors) = 0
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY lsn DESC) = 1;
+
+  -- Circuit breaker: a broken feed must not "delist" the whole catalogue.
+  IF (SELECT COUNT(*) FROM snap) < 0.5 * (SELECT COUNT(*) FROM ${self()} WHERE is_current) THEN
+    RAISE USING MESSAGE = FORMAT('Product snapshot %s has fewer than half of the current products. Stopping.', b.batch_id);
+  END IF;
+
+  -- Close versions whose attributes changed.
+  UPDATE ${self()} AS t
+  SET valid_to = b.snapshot_ts, is_current = FALSE, end_reason = 'changed', _batch_id = b.batch_id
+  FROM snap AS s
+  WHERE t.product_id = s.product_id AND t.is_current AND t.attr_hash != s.attr_hash;
+
+  -- Close versions that disappeared from the snapshot (delisted).
+  UPDATE ${self()} AS t
+  SET valid_to = b.snapshot_ts, is_current = FALSE, end_reason = 'delisted', _batch_id = b.batch_id
+  WHERE t.is_current
+    AND t.product_id NOT IN (SELECT product_id FROM snap);
+
+  -- Open versions for new, changed or re-listed products.
+  INSERT INTO ${self()} (
+    product_id, name, brand, category, department, sku, cost, retail_price, distribution_center_id,
+    attr_hash, valid_from, valid_to, is_current, end_reason, _batch_id
+  )
+  SELECT
+    s.product_id, s.name, s.brand, s.category, s.department, s.sku, s.cost, s.retail_price, s.distribution_center_id,
+    s.attr_hash,
+    IF(seen.product_id IS NULL, TIMESTAMP '1900-01-01', b.snapshot_ts) AS valid_from,
+    CAST(NULL AS TIMESTAMP),
+    TRUE,
+    CAST(NULL AS STRING),
+    b.batch_id
+  FROM snap AS s
+  LEFT JOIN (SELECT DISTINCT product_id FROM ${self()}) AS seen USING (product_id)
+  LEFT JOIN (SELECT product_id FROM ${self()} WHERE is_current) AS cur USING (product_id)
+  WHERE cur.product_id IS NULL;
+END FOR;

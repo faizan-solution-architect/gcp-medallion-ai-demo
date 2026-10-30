@@ -1,0 +1,6 @@
+config {
+  type: "declaration",
+  schema: "ai",
+  name: "review_enrichment",
+  description: "Written by ai/enrich_reviews.py (Python, outside Dataform). One row per review version per prompt version: sentiment, themes, defect flag, summary. Declared here so Dataform knows it exists and can draw it in the DAG."
+}

@@ -1,0 +1,31 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "daily_sales",
+  tags: ["semantic"],
+  description: "Pre-aggregated daily sales by category, department and customer country, with that day's review counts and ratings. Fastest source for trends over time. Money in USD.",
+  columns: {
+    net_revenue: "Gross sales minus returns, USD.",
+    return_rate: "returned_lines / order_lines."
+  }
+}
+
+SELECT
+  order_date,
+  category,
+  department,
+  customer_country,
+  orders,
+  order_lines,
+  customers,
+  gross_sales,
+  returned_amount,
+  net_revenue,
+  gross_margin,
+  returned_lines,
+  cancelled_lines,
+  SAFE_DIVIDE(returned_lines, order_lines) AS return_rate,
+  reviews,
+  avg_rating,
+  avg_sentiment_score
+FROM ${ref("agg_daily_sales")}

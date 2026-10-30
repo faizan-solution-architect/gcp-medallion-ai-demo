@@ -1,0 +1,60 @@
+config {
+  type: "view",
+  schema: "silver",
+  name: "stg_customers",
+  tags: ["silver"],
+  description: "Staging view for customers: parses the bronze JSON envelope into typed columns, standardises values and lists data-quality failures in dq_errors. Rows with an empty dq_errors array are clean."
+}
+
+WITH events AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    JSON_VALUE(payload, '$.op') AS op,
+    SAFE_CAST(JSON_VALUE(payload, '$.lsn') AS INT64) AS lsn,
+    SAFE_CAST(JSON_VALUE(payload, '$.source_ts') AS TIMESTAMP) AS source_ts,
+    -- Deletes carry the old row in `before`; everything else carries the new row in `after`.
+    IF(JSON_VALUE(payload, '$.op') = 'd', JSON_QUERY(payload, '$.before'), JSON_QUERY(payload, '$.after')) AS img
+  FROM ${ref("customers_raw")}
+),
+
+typed AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    op,
+    lsn,
+    source_ts,
+    SAFE_CAST(JSON_VALUE(img, '$.customer_id') AS INT64) AS customer_id,
+    INITCAP(TRIM(JSON_VALUE(img, '$.first_name'))) AS first_name,
+    INITCAP(TRIM(JSON_VALUE(img, '$.last_name'))) AS last_name,
+    LOWER(TRIM(JSON_VALUE(img, '$.email'))) AS email,
+    SAFE_CAST(JSON_VALUE(img, '$.age') AS INT64) AS age,
+    JSON_VALUE(img, '$.gender') AS gender,
+    JSON_VALUE(img, '$.street_address') AS street_address,
+    JSON_VALUE(img, '$.postal_code') AS postal_code,
+    JSON_VALUE(img, '$.city') AS city,
+    JSON_VALUE(img, '$.state') AS state,
+    TRIM(JSON_VALUE(img, '$.country')) AS country,
+    JSON_VALUE(img, '$.traffic_source') AS traffic_source,
+    SAFE_CAST(JSON_VALUE(img, '$.created_at') AS TIMESTAMP) AS created_at,
+    JSON_VALUE(img, '$.loyalty_tier') AS loyalty_tier
+  FROM events
+)
+
+SELECT
+  *,
+  -- Every failed rule adds its name to dq_errors. Clean rows have an empty array.
+  ARRAY(
+    SELECT rule FROM UNNEST([
+      IF(payload IS NULL, 'unparseable_json', NULL),
+      IF(customer_id IS NULL, 'missing_key', NULL),
+      IF(op IS NULL OR op NOT IN ('r', 'c', 'u', 'd'), 'unknown_op', NULL),
+      IF(op != 'd' AND email IS NOT NULL AND NOT REGEXP_CONTAINS(email, r'^[^@ ]+@[^@ ]+[.][^@ ]+$'), 'invalid_email', NULL),
+      IF(op != 'd' AND created_at IS NULL, 'missing_created_at', NULL)
+    ]) AS rule
+    WHERE rule IS NOT NULL
+  ) AS dq_errors
+FROM typed

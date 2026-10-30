@@ -1,0 +1,59 @@
+config {
+  type: "incremental",
+  schema: "gold",
+  name: "fact_order_line",
+  tags: ["gold"],
+  uniqueKey: ["order_item_id"],
+  bigquery: {
+    partitionBy: "order_date",
+    clusterBy: ["product_sk", "customer_sk"]
+  },
+  description: "Sales fact at order-line grain. Joins each line to the product and customer version that was valid WHEN THE ORDER WAS PLACED (point-in-time join). Incremental: only lines that changed in silver since the last run are merged, so late status changes (shipped, returned) update old partitions correctly.",
+  columns: {
+    order_item_id: "One row per order line.",
+    order_date: "Date the order was placed (partition column).",
+    gross_sales: "Sale price, USD. 0 for cancelled lines.",
+    returned_amount: "Sale price of returned lines, USD.",
+    net_revenue: "gross_sales - returned_amount, USD.",
+    gross_margin: "net_revenue minus unit cost of lines that were not cancelled or returned, USD.",
+    _source_updated_at: "Latest silver update behind this row; drives the incremental load."
+  },
+  assertions: { uniqueKey: ["order_item_id"], nonNull: ["order_item_id", "order_date", "customer_sk", "product_sk"] }
+}
+
+WITH lines AS (
+  SELECT
+    oi.*,
+    GREATEST(oi._updated_at, IFNULL(o._updated_at, oi._updated_at)) AS src_updated_at
+  FROM ${ref("order_items")} AS oi
+  LEFT JOIN ${ref("orders")} AS o USING (order_id)
+  WHERE NOT oi._is_deleted
+)
+
+SELECT
+  l.order_item_id,
+  l.order_id,
+  DATE(l.created_at) AS order_date,
+  l.created_at AS ordered_at,
+  COALESCE(c.customer_sk, -1) AS customer_sk,
+  COALESCE(p.product_sk, -1) AS product_sk,
+  l.customer_id,
+  l.product_id,
+  l.status AS item_status,
+  l.shipped_at,
+  l.delivered_at,
+  l.returned_at,
+  IF(l.status = 'Cancelled', 0, l.sale_price) AS gross_sales,
+  IF(l.status = 'Returned', l.sale_price, 0) AS returned_amount,
+  IF(l.status IN ('Cancelled', 'Returned'), 0, l.sale_price) AS net_revenue,
+  IF(l.status IN ('Cancelled', 'Returned'), 0, l.sale_price - IFNULL(p.cost, 0)) AS gross_margin,
+  l.src_updated_at AS _source_updated_at
+FROM lines AS l
+LEFT JOIN ${ref("dim_product")} AS p
+  ON p.product_id = l.product_id
+ AND l.created_at >= p.valid_from AND l.created_at < p.valid_to
+LEFT JOIN ${ref("dim_customer")} AS c
+  ON c.customer_id = l.customer_id
+ AND l.created_at >= c.valid_from AND l.created_at < c.valid_to
+${when(incremental(),
+  `WHERE l.src_updated_at > (SELECT IFNULL(MAX(_source_updated_at), TIMESTAMP '1970-01-01') FROM ${self()})`)}

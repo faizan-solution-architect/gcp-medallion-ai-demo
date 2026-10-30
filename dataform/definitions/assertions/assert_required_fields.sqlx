@@ -1,0 +1,12 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Data contract: required fields must never be NULL in the clean silver tables. (Rows missing them are quarantined before they get here, so any row returned means a pipeline bug.)"
+}
+
+${["orders", "order_items", "reviews"].map(e => `
+SELECT '${e}' AS entity, CAST(${contracts[e].key} AS STRING) AS record_key
+FROM ${ref(e)}
+WHERE NOT _is_deleted
+  AND (${contracts[e].required.map(c => `${c} IS NULL`).join(" OR ")})
+`).join("UNION ALL")}

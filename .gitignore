@@ -1,0 +1,11 @@
+.env
+config.env
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+dataform/.df-credentials.json
+dataform/node_modules/
+dataform/.df-*
+*.log
+.DS_Store

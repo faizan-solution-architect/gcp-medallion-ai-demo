@@ -1,0 +1,9 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Every batch must land in bronze with exactly the row count written in its manifest. Any row returned here is a failure."
+}
+
+SELECT batch_id, entity, manifest_rows, bronze_rows
+FROM ${ref("batch_log")}
+WHERE NOT reconciled

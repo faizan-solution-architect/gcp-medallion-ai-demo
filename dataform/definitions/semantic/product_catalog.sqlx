@@ -1,0 +1,26 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "product_catalog",
+  tags: ["semantic"],
+  description: "The current product catalogue (one row per product) with today's price and whether it was delisted. Use for questions about products, prices and assortment, not for sales.",
+  columns: {
+    retail_price_usd: "Current list price, USD.",
+    price_versions: "How many price or attribute versions the product has had.",
+    is_listed: "FALSE if the product has been removed from the catalogue."
+  }
+}
+
+SELECT
+  product_id,
+  ANY_VALUE(product_name HAVING MAX valid_from) AS product_name,
+  ANY_VALUE(brand HAVING MAX valid_from) AS brand,
+  ANY_VALUE(category HAVING MAX valid_from) AS category,
+  ANY_VALUE(department HAVING MAX valid_from) AS department,
+  ANY_VALUE(retail_price HAVING MAX valid_from) AS retail_price_usd,
+  ANY_VALUE(cost HAVING MAX valid_from) AS cost_usd,
+  COUNT(*) AS price_versions,
+  LOGICAL_OR(is_current) AS is_listed
+FROM ${ref("dim_product")}
+WHERE product_sk != -1
+GROUP BY product_id

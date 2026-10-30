@@ -1,0 +1,59 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "agg_customer_rfm",
+  tags: ["gold"],
+  description: "RFM segmentation for every current customer: Recency (days since last order, measured from the latest date in the data), Frequency (orders), Monetary (net revenue). Scores are 1-5 quintiles; segment is a readable label.",
+  assertions: { uniqueKey: ["customer_id"] }
+}
+
+WITH as_of AS (
+  SELECT MAX(order_date) AS as_of_date FROM ${ref("fact_order_line")}
+),
+
+per_customer AS (
+  SELECT
+    f.customer_id,
+    MAX(f.order_date) AS last_order_date,
+    COUNT(DISTINCT f.order_id) AS frequency,
+    SUM(f.net_revenue) AS monetary
+  FROM ${ref("fact_order_line")} AS f
+  WHERE f.item_status != 'Cancelled'
+  GROUP BY 1
+),
+
+scored AS (
+  SELECT
+    pc.*,
+    DATE_DIFF(a.as_of_date, pc.last_order_date, DAY) AS recency_days,
+    6 - NTILE(5) OVER (ORDER BY DATE_DIFF(a.as_of_date, pc.last_order_date, DAY)) AS r_score,
+    NTILE(5) OVER (ORDER BY pc.frequency) AS f_score,
+    NTILE(5) OVER (ORDER BY pc.monetary) AS m_score
+  FROM per_customer AS pc
+  CROSS JOIN as_of AS a
+)
+
+SELECT
+  s.customer_id,
+  d.country,
+  d.age_band,
+  d.loyalty_tier,
+  s.last_order_date,
+  s.recency_days,
+  s.frequency,
+  s.monetary,
+  s.r_score,
+  s.f_score,
+  s.m_score,
+  CASE
+    WHEN s.r_score >= 4 AND s.f_score >= 4 THEN 'Champions'
+    WHEN s.r_score >= 3 AND s.f_score >= 3 THEN 'Loyal'
+    WHEN s.r_score >= 4 AND s.f_score <= 2 THEN 'New or promising'
+    WHEN s.r_score <= 2 AND s.f_score >= 3 THEN 'At risk'
+    WHEN s.r_score <= 2 AND s.f_score <= 2 THEN 'Hibernating'
+    ELSE 'Needs attention'
+  END AS segment
+FROM scored AS s
+JOIN ${ref("dim_customer")} AS d
+  ON d.customer_id = s.customer_id AND d.is_current
+WHERE NOT d.is_deleted

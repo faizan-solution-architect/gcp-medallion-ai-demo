@@ -1,0 +1,54 @@
+config {
+  type: "view",
+  schema: "silver",
+  name: "stg_products",
+  tags: ["silver"],
+  description: "Staging view for products: parses the bronze JSON envelope into typed columns, standardises values and lists data-quality failures in dq_errors. Rows with an empty dq_errors array are clean."
+}
+
+WITH events AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    JSON_VALUE(payload, '$.op') AS op,
+    SAFE_CAST(JSON_VALUE(payload, '$.lsn') AS INT64) AS lsn,
+    SAFE_CAST(JSON_VALUE(payload, '$.source_ts') AS TIMESTAMP) AS source_ts,
+    -- Deletes carry the old row in `before`; everything else carries the new row in `after`.
+    IF(JSON_VALUE(payload, '$.op') = 'd', JSON_QUERY(payload, '$.before'), JSON_QUERY(payload, '$.after')) AS img
+  FROM ${ref("products_raw")}
+),
+
+typed AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    op,
+    lsn,
+    source_ts,
+    SAFE_CAST(JSON_VALUE(img, '$.product_id') AS INT64) AS product_id,
+    TRIM(JSON_VALUE(img, '$.name')) AS name,
+    TRIM(JSON_VALUE(img, '$.brand')) AS brand,
+    JSON_VALUE(img, '$.category') AS category,
+    JSON_VALUE(img, '$.department') AS department,
+    JSON_VALUE(img, '$.sku') AS sku,
+    SAFE_CAST(JSON_VALUE(img, '$.cost') AS NUMERIC) AS cost,
+    SAFE_CAST(JSON_VALUE(img, '$.retail_price') AS NUMERIC) AS retail_price,
+    SAFE_CAST(JSON_VALUE(img, '$.distribution_center_id') AS INT64) AS distribution_center_id
+  FROM events
+)
+
+SELECT
+  *,
+  -- Every failed rule adds its name to dq_errors. Clean rows have an empty array.
+  ARRAY(
+    SELECT rule FROM UNNEST([
+      IF(payload IS NULL, 'unparseable_json', NULL),
+      IF(product_id IS NULL, 'missing_key', NULL),
+      IF(op IS NULL OR op NOT IN ('r', 'c', 'u', 'd'), 'unknown_op', NULL),
+      IF(retail_price IS NULL OR retail_price <= 0, 'invalid_price', NULL)
+    ]) AS rule
+    WHERE rule IS NOT NULL
+  ) AS dq_errors
+FROM typed

@@ -1,0 +1,15 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Business rules on the sales fact: revenue and margin inputs are never negative, and returned amounts never exceed gross sales."
+}
+
+SELECT order_item_id, 'negative_net_revenue' AS problem
+FROM ${ref("fact_order_line")}
+WHERE net_revenue < 0
+
+UNION ALL
+
+SELECT order_item_id, 'returned_more_than_sold'
+FROM ${ref("fact_order_line")}
+WHERE returned_amount > gross_sales AND item_status != 'Returned'

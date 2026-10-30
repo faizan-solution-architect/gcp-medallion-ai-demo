@@ -1,0 +1,34 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "fact_order_fulfilment",
+  tags: ["gold"],
+  bigquery: { partitionBy: "order_date" },
+  description: "Accumulating snapshot: one row per order with every milestone (placed, shipped, delivered, returned) and the time between them. Rebuilt each run because milestones keep changing.",
+  columns: {
+    hours_to_ship: "Hours from order placed to shipped.",
+    hours_to_deliver: "Hours from shipped to delivered."
+  },
+  assertions: { uniqueKey: ["order_id"] }
+}
+
+SELECT
+  o.order_id,
+  DATE(o.created_at) AS order_date,
+  COALESCE(c.customer_sk, -1) AS customer_sk,
+  o.customer_id,
+  o.status AS order_status,
+  o.num_of_item,
+  o.created_at AS placed_at,
+  o.shipped_at,
+  o.delivered_at,
+  o.returned_at,
+  TIMESTAMP_DIFF(o.shipped_at, o.created_at, HOUR) AS hours_to_ship,
+  TIMESTAMP_DIFF(o.delivered_at, o.shipped_at, HOUR) AS hours_to_deliver,
+  o.status = 'Returned' AS is_returned,
+  o.status = 'Cancelled' AS is_cancelled
+FROM ${ref("orders")} AS o
+LEFT JOIN ${ref("dim_customer")} AS c
+  ON c.customer_id = o.customer_id
+ AND o.created_at >= c.valid_from AND o.created_at < c.valid_to
+WHERE NOT o._is_deleted

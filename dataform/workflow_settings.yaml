@@ -1,0 +1,16 @@
+# Dataform project settings.
+# scripts/render_config.py rewrites the values below from config.env,
+# so edit config.env, not this file.
+defaultProject: YOUR_PROJECT_ID
+defaultLocation: us-central1
+defaultDataset: bronze
+defaultAssertionDataset: dq_assertions
+dataformCoreVersion: 3.0.71
+vars:
+  landing_bucket: YOUR_BUCKET
+  owner_email: you@example.com
+  dataform_sa: sa-dataform@YOUR_PROJECT_ID.iam.gserviceaccount.com
+  runner_sa: sa-runner@YOUR_PROJECT_ID.iam.gserviceaccount.com
+  chatbot_sa: sa-chatbot@YOUR_PROJECT_ID.iam.gserviceaccount.com
+  rls_demo_user: ""
+  orphan_threshold: "0.005"

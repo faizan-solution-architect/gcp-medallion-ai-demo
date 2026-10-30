@@ -1,0 +1,33 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "fulfilment",
+  tags: ["semantic"],
+  description: "One row per order with its delivery milestones. Use for shipping speed, delivery times, cancellation and return rates at order level.",
+  columns: {
+    order_date: "Date the order was placed.",
+    order_status: "Processing, Shipped, Complete, Returned or Cancelled.",
+    items_in_order: "Number of items in the order.",
+    hours_to_ship: "Hours from placing the order to shipping.",
+    hours_to_deliver: "Hours from shipping to delivery.",
+    customer_country: "Customer country at the time of the order."
+  }
+}
+
+SELECT
+  f.order_id,
+  f.order_date,
+  f.customer_id,
+  f.order_status,
+  f.num_of_item AS items_in_order,
+  f.placed_at,
+  f.shipped_at,
+  f.delivered_at,
+  f.returned_at,
+  f.hours_to_ship,
+  f.hours_to_deliver,
+  f.is_returned,
+  f.is_cancelled,
+  c.country AS customer_country
+FROM ${ref("fact_order_fulfilment")} AS f
+JOIN ${ref("dim_customer")} AS c USING (customer_sk)

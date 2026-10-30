@@ -1,0 +1,22 @@
+config {
+  type: "incremental",
+  schema: "ops",
+  name: "schema_drift",
+  tags: ["ops"],
+  description: "Fields the source sent that are NOT in the data contract (includes/contracts.js). A warning, not a failure: the field is kept in bronze but ignored downstream until someone adds it to the contract."
+}
+
+${constants.ENTITIES.map(e => `
+SELECT
+  '${e}' AS entity,
+  batch_id,
+  field,
+  COUNT(*) AS rows_seen,
+  CURRENT_TIMESTAMP() AS detected_at
+FROM ${ref(e + "_raw")},
+  UNNEST(REGEXP_EXTRACT_ALL(TO_JSON_STRING(JSON_QUERY(payload, '$.after')), r'"([A-Za-z0-9_]+)":')) AS field
+WHERE field NOT IN (${contracts[e].columns.map(c => `'${c}'`).join(", ")})
+${when(incremental(),
+  `AND batch_id > (SELECT IFNULL(MAX(batch_id), '') FROM ${self()} WHERE entity = '${e}')`)}
+GROUP BY batch_id, field
+`).join("UNION ALL")}

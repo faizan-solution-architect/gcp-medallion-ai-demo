@@ -1,0 +1,12 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Order lines pointing at an unknown product are kept (mapped to -1) but must stay below the orphan_threshold variable (default 0.5%). Set orphan_threshold to 0 in workflow_settings.yaml to watch this fail in a demo."
+}
+
+SELECT
+  COUNTIF(product_sk = -1) AS orphan_lines,
+  COUNT(*) AS all_lines,
+  SAFE_DIVIDE(COUNTIF(product_sk = -1), COUNT(*)) AS orphan_share
+FROM ${ref("fact_order_line")}
+HAVING SAFE_DIVIDE(COUNTIF(product_sk = -1), COUNT(*)) > ${dataform.projectConfig.vars.orphan_threshold}

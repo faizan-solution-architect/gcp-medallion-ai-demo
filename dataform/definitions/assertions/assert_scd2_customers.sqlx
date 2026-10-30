@@ -1,0 +1,22 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Customer history must have exactly one current version per customer (unless deleted) and no overlapping validity windows."
+}
+
+-- More than one current version
+SELECT customer_id, 'multiple_current' AS problem
+FROM ${ref("customers_history")}
+WHERE is_current
+GROUP BY customer_id
+HAVING COUNT(*) > 1
+
+UNION ALL
+
+-- Overlapping windows
+SELECT a.customer_id, 'overlapping_versions'
+FROM ${ref("customers_history")} AS a
+JOIN ${ref("customers_history")} AS b
+  ON a.customer_id = b.customer_id
+ AND a.valid_from < b.valid_from
+ AND IFNULL(a.valid_to, TIMESTAMP '9999-12-31') > b.valid_from

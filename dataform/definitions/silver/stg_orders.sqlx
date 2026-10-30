@@ -1,0 +1,56 @@
+config {
+  type: "view",
+  schema: "silver",
+  name: "stg_orders",
+  tags: ["silver"],
+  description: "Staging view for orders: parses the bronze JSON envelope into typed columns, standardises values and lists data-quality failures in dq_errors. Rows with an empty dq_errors array are clean."
+}
+
+WITH events AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    JSON_VALUE(payload, '$.op') AS op,
+    SAFE_CAST(JSON_VALUE(payload, '$.lsn') AS INT64) AS lsn,
+    SAFE_CAST(JSON_VALUE(payload, '$.source_ts') AS TIMESTAMP) AS source_ts,
+    -- Deletes carry the old row in `before`; everything else carries the new row in `after`.
+    IF(JSON_VALUE(payload, '$.op') = 'd', JSON_QUERY(payload, '$.before'), JSON_QUERY(payload, '$.after')) AS img
+  FROM ${ref("orders_raw")}
+),
+
+typed AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    op,
+    lsn,
+    source_ts,
+    SAFE_CAST(JSON_VALUE(img, '$.order_id') AS INT64) AS order_id,
+    SAFE_CAST(JSON_VALUE(img, '$.customer_id') AS INT64) AS customer_id,
+    JSON_VALUE(img, '$.status') AS status,
+    JSON_VALUE(img, '$.gender') AS gender,
+    SAFE_CAST(JSON_VALUE(img, '$.num_of_item') AS INT64) AS num_of_item,
+    SAFE_CAST(JSON_VALUE(img, '$.created_at') AS TIMESTAMP) AS created_at,
+    SAFE_CAST(JSON_VALUE(img, '$.shipped_at') AS TIMESTAMP) AS shipped_at,
+    SAFE_CAST(JSON_VALUE(img, '$.delivered_at') AS TIMESTAMP) AS delivered_at,
+    SAFE_CAST(JSON_VALUE(img, '$.returned_at') AS TIMESTAMP) AS returned_at
+  FROM events
+)
+
+SELECT
+  *,
+  -- Every failed rule adds its name to dq_errors. Clean rows have an empty array.
+  ARRAY(
+    SELECT rule FROM UNNEST([
+      IF(payload IS NULL, 'unparseable_json', NULL),
+      IF(order_id IS NULL, 'missing_key', NULL),
+      IF(op IS NULL OR op NOT IN ('r', 'c', 'u', 'd'), 'unknown_op', NULL),
+      IF(op != 'd' AND customer_id IS NULL, 'missing_customer', NULL),
+      IF(op != 'd' AND status NOT IN ('Processing', 'Shipped', 'Complete', 'Returned', 'Cancelled'), 'unknown_status', NULL),
+      IF(op != 'd' AND created_at IS NULL, 'missing_created_at', NULL)
+    ]) AS rule
+    WHERE rule IS NOT NULL
+  ) AS dq_errors
+FROM typed

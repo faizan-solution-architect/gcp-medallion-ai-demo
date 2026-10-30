@@ -1,0 +1,34 @@
+config {
+  type: "incremental",
+  schema: "silver",
+  name: "dq_quarantine",
+  tags: ["silver"],
+  bigquery: {
+    partitionBy: "DATE(quarantined_at)",
+    clusterBy: ["entity", "batch_id"]
+  },
+  description: "Every record that failed a data-quality rule, with the rule names and the original payload. Quarantined rows never reach the clean silver tables. Use this table to show a client exactly what was rejected and why."
+}
+
+js {
+  // Key column for each entity, taken from the data contracts.
+  const keys = Object.fromEntries(
+    constants.ENTITIES.map(e => [e, contracts[e].key])
+  );
+}
+
+${constants.ENTITIES.map(e => `
+SELECT
+  '${e}' AS entity,
+  batch_id,
+  CAST(${keys[e]} AS STRING) AS record_key,
+  op,
+  lsn,
+  dq_errors,
+  TO_JSON_STRING(payload) AS payload,
+  CURRENT_TIMESTAMP() AS quarantined_at
+FROM ${ref("stg_" + e)}
+WHERE ARRAY_LENGTH(dq_errors) > 0
+${when(incremental(),
+  `AND batch_id > (SELECT IFNULL(MAX(batch_id), '') FROM ${self()} WHERE entity = '${e}')`)}
+`).join("UNION ALL")}

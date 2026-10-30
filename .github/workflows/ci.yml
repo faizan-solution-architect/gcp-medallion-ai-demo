@@ -1,0 +1,25 @@
+# Runs on every push: no cloud credentials needed.
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          npm install -g @dataform/cli@3.0.71
+      - name: Dataform compiles (DAG, refs, config)
+        working-directory: dataform
+        run: dataform compile > /dev/null
+      - name: Unit tests (extractor, guardrails, semantic contract)
+        env:
+          PROJECT_ID: ci-project
+        run: pytest -q tests chatbot/tests

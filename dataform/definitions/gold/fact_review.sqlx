@@ -1,0 +1,49 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "fact_review",
+  tags: ["gold"],
+  bigquery: { partitionBy: "review_date" },
+  description: "One row per review, joined to the AI enrichment (sentiment, themes, defect flag) produced for the CURRENT version of the review text. Enrichment columns are NULL until the AI step has processed the review.",
+  assertions: { uniqueKey: ["review_id"] }
+}
+
+WITH enrichment AS (
+  SELECT *
+  FROM ${ref("review_enrichment")}
+  WHERE TRUE
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY review_id, review_lsn ORDER BY enriched_at DESC) = 1
+)
+
+SELECT
+  r.review_id,
+  r._lsn AS review_lsn,
+  DATE(r.created_at) AS review_date,
+  r.created_at,
+  r.updated_at,
+  COALESCE(p.product_sk, -1) AS product_sk,
+  COALESCE(c.customer_sk, -1) AS customer_sk,
+  r.order_id,
+  r.order_item_id,
+  r.product_id,
+  r.rating,
+  r.review_text,
+  e.sentiment,
+  e.sentiment_score,
+  e.themes,
+  e.defect_flag,
+  e.language,
+  e.summary AS ai_summary,
+  e.prompt_version,
+  e.model AS ai_model,
+  e.review_id IS NOT NULL AS is_enriched
+FROM ${ref("reviews")} AS r
+LEFT JOIN enrichment AS e
+  ON e.review_id = r.review_id AND e.review_lsn = r._lsn
+LEFT JOIN ${ref("dim_product")} AS p
+  ON p.product_id = r.product_id
+ AND r.created_at >= p.valid_from AND r.created_at < p.valid_to
+LEFT JOIN ${ref("dim_customer")} AS c
+  ON c.customer_id = r.customer_id
+ AND r.created_at >= c.valid_from AND r.created_at < c.valid_to
+WHERE NOT r._is_deleted

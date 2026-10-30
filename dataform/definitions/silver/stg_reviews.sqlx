@@ -1,0 +1,55 @@
+config {
+  type: "view",
+  schema: "silver",
+  name: "stg_reviews",
+  tags: ["silver"],
+  description: "Staging view for reviews: parses the bronze JSON envelope into typed columns, standardises values and lists data-quality failures in dq_errors. Rows with an empty dq_errors array are clean."
+}
+
+WITH events AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    JSON_VALUE(payload, '$.op') AS op,
+    SAFE_CAST(JSON_VALUE(payload, '$.lsn') AS INT64) AS lsn,
+    SAFE_CAST(JSON_VALUE(payload, '$.source_ts') AS TIMESTAMP) AS source_ts,
+    -- Deletes carry the old row in `before`; everything else carries the new row in `after`.
+    IF(JSON_VALUE(payload, '$.op') = 'd', JSON_QUERY(payload, '$.before'), JSON_QUERY(payload, '$.after')) AS img
+  FROM ${ref("reviews_raw")}
+),
+
+typed AS (
+  SELECT
+    batch_id,
+    ingest_date,
+    payload,
+    op,
+    lsn,
+    source_ts,
+    SAFE_CAST(JSON_VALUE(img, '$.review_id') AS INT64) AS review_id,
+    SAFE_CAST(JSON_VALUE(img, '$.order_item_id') AS INT64) AS order_item_id,
+    SAFE_CAST(JSON_VALUE(img, '$.order_id') AS INT64) AS order_id,
+    SAFE_CAST(JSON_VALUE(img, '$.customer_id') AS INT64) AS customer_id,
+    SAFE_CAST(JSON_VALUE(img, '$.product_id') AS INT64) AS product_id,
+    SAFE_CAST(JSON_VALUE(img, '$.rating') AS INT64) AS rating,
+    TRIM(JSON_VALUE(img, '$.review_text')) AS review_text,
+    SAFE_CAST(JSON_VALUE(img, '$.created_at') AS TIMESTAMP) AS created_at,
+    SAFE_CAST(JSON_VALUE(img, '$.updated_at') AS TIMESTAMP) AS updated_at
+  FROM events
+)
+
+SELECT
+  *,
+  -- Every failed rule adds its name to dq_errors. Clean rows have an empty array.
+  ARRAY(
+    SELECT rule FROM UNNEST([
+      IF(payload IS NULL, 'unparseable_json', NULL),
+      IF(review_id IS NULL, 'missing_key', NULL),
+      IF(op IS NULL OR op NOT IN ('r', 'c', 'u', 'd'), 'unknown_op', NULL),
+      IF(op != 'd' AND (rating IS NULL OR rating NOT BETWEEN 1 AND 5), 'rating_out_of_range', NULL),
+      IF(op != 'd' AND (review_text IS NULL OR TRIM(review_text) = ''), 'empty_review', NULL)
+    ]) AS rule
+    WHERE rule IS NOT NULL
+  ) AS dq_errors
+FROM typed

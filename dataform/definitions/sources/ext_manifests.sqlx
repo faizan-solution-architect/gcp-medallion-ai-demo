@@ -1,0 +1,24 @@
+config {
+  type: "operations",
+  schema: "bronze",
+  name: "ext_manifests",
+  hasOutput: true,
+  tags: ["sources"],
+  description: "External table over the batch manifests (control files). One line per entity per batch with the row count the extractor wrote."
+}
+
+CREATE OR REPLACE EXTERNAL TABLE ${self()} (
+  batch_id STRING,
+  entity STRING,
+  load_pattern STRING,
+  row_count INT64,
+  sha256 STRING,
+  sim_from TIMESTAMP,
+  sim_to TIMESTAMP,
+  extracted_at TIMESTAMP
+)
+WITH PARTITION COLUMNS (ingest_date DATE)
+OPTIONS (
+  format = 'NEWLINE_DELIMITED_JSON',
+  ${constants.landingUris("_manifests")}
+)

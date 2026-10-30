@@ -1,0 +1,61 @@
+config {
+  type: "incremental",
+  schema: "ops",
+  name: "dq_scorecard",
+  tags: ["ops"],
+  description: "Append-only data-health log: every pipeline run adds one row per check with the number of problem rows. Feeds the data-health page of the dashboard. Assertions (definitions/assertions) stop bad data; this table shows the trend."
+}
+
+WITH checks AS (
+  SELECT 'reconciliation_mismatches' AS check_name, 'Batches where bronze rows != manifest rows' AS meaning,
+         COUNTIF(NOT reconciled) AS problem_rows, 0 AS threshold
+  FROM ${ref("batch_log")}
+
+  UNION ALL
+  SELECT 'quarantined_rows_latest_batch', 'Rows rejected by data-quality rules in the newest batch',
+         COUNT(*), NULL
+  FROM ${ref("dq_quarantine")}
+  WHERE batch_id = (SELECT MAX(batch_id) FROM ${ref("manifests")})
+
+  UNION ALL
+  SELECT 'schema_drift_fields', 'Distinct unexpected source fields seen so far',
+         COUNT(DISTINCT CONCAT(entity, '.', field)), NULL
+  FROM ${ref("schema_drift")}
+
+  UNION ALL
+  SELECT 'customers_multiple_current', 'Customers with more than one current SCD2 version',
+         COUNT(*), 0
+  FROM (SELECT customer_id FROM ${ref("customers_history")} WHERE is_current GROUP BY 1 HAVING COUNT(*) > 1)
+
+  UNION ALL
+  SELECT 'orphan_order_lines', 'Order lines whose product is unknown (mapped to -1)',
+         COUNTIF(product_sk = -1), NULL
+  FROM ${ref("fact_order_line")}
+
+  UNION ALL
+  SELECT 'reviews_not_enriched', 'Reviews still waiting for the AI step',
+         COUNTIF(NOT is_enriched), NULL
+  FROM ${ref("fact_review")}
+
+  UNION ALL
+  SELECT 'freshness_gap_days', 'Days between the newest business date received and the newest order in gold',
+         DATE_DIFF(
+           (SELECT DATE(MAX(sim_to)) FROM ${ref("manifests")}),
+           (SELECT MAX(order_date) FROM ${ref("fact_order_line")}),
+           DAY),
+         3
+)
+
+SELECT
+  CURRENT_TIMESTAMP() AS run_at,
+  (SELECT MAX(batch_id) FROM ${ref("manifests")}) AS latest_batch_id,
+  check_name,
+  meaning,
+  problem_rows,
+  threshold,
+  CASE
+    WHEN threshold IS NULL THEN 'info'
+    WHEN problem_rows > threshold THEN 'fail'
+    ELSE 'pass'
+  END AS status
+FROM checks

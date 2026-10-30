@@ -1,0 +1,48 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "dim_customer",
+  tags: ["gold"],
+  bigquery: { clusterBy: ["customer_id"] },
+  description: "Customer dimension, SCD Type 2: one row per customer version. customer_sk is a stable surrogate key. Row -1 is the 'Unknown' member so facts never lose rows. No names, emails or street addresses: personal data stays in silver.",
+  columns: {
+    customer_sk: "Surrogate key (hash of customer_id + valid_from). -1 = unknown.",
+    customer_id: "Business key from the source system.",
+    age_band: "Age grouped into bands for analysis.",
+    valid_from: "Start of this version (inclusive).",
+    valid_to: "End of this version (exclusive). 9999-12-31 while current.",
+    is_current: "TRUE for the latest version of each customer.",
+    is_deleted: "TRUE when the customer asked to be deleted (GDPR)."
+  },
+  assertions: { uniqueKey: ["customer_sk"], nonNull: ["customer_sk", "valid_from", "valid_to"] }
+}
+
+SELECT
+  FARM_FINGERPRINT(CONCAT(CAST(customer_id AS STRING), '|', CAST(valid_from AS STRING))) AS customer_sk,
+  customer_id,
+  age,
+  CASE
+    WHEN age < 25 THEN '18-24'
+    WHEN age < 35 THEN '25-34'
+    WHEN age < 45 THEN '35-44'
+    WHEN age < 55 THEN '45-54'
+    WHEN age < 65 THEN '55-64'
+    ELSE '65+'
+  END AS age_band,
+  gender,
+  city,
+  state,
+  country,
+  traffic_source,
+  IFNULL(loyalty_tier, 'none') AS loyalty_tier,
+  valid_from,
+  IFNULL(valid_to, TIMESTAMP '9999-12-31') AS valid_to,
+  is_current,
+  IFNULL(end_reason = 'deleted', FALSE) AS is_deleted
+FROM ${ref("customers_history")}
+
+UNION ALL
+
+SELECT
+  -1, NULL, NULL, 'Unknown', 'Unknown', 'Unknown', 'Unknown', 'Unknown', 'Unknown', 'none',
+  TIMESTAMP '1900-01-01', TIMESTAMP '9999-12-31', TRUE, FALSE

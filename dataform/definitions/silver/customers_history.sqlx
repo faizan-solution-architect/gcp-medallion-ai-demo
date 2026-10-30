@@ -1,0 +1,85 @@
+config {
+  type: "operations",
+  schema: "silver",
+  name: "customers_history",
+  hasOutput: true,
+  tags: ["silver"],
+  description: "SCD Type 2 history of customers built from the CDC feed. A new version starts whenever a tracked attribute (email, address, loyalty tier) changes. Batches are applied one at a time, in order, so the history is the same no matter how many batches are waiting."
+}
+
+CREATE TABLE IF NOT EXISTS ${self()} (
+  customer_id INT64,
+  email STRING,
+  age INT64,
+  gender STRING,
+  street_address STRING,
+  postal_code STRING,
+  city STRING,
+  state STRING,
+  country STRING,
+  traffic_source STRING,
+  loyalty_tier STRING,
+  attr_hash STRING,          -- fingerprint of the tracked attributes
+  valid_from TIMESTAMP,      -- first version starts at 1900-01-01 so old orders still find it
+  valid_to TIMESTAMP,        -- NULL while the version is current
+  is_current BOOL,
+  end_reason STRING,         -- 'changed' or 'deleted'
+  _batch_id STRING
+)
+CLUSTER BY customer_id;
+
+-- Walk through every unprocessed batch, oldest first.
+FOR b IN (
+  SELECT DISTINCT batch_id
+  FROM ${ref("stg_customers")}
+  WHERE batch_id > (SELECT IFNULL(MAX(_batch_id), '') FROM ${self()})
+    AND ARRAY_LENGTH(dq_errors) = 0
+  ORDER BY batch_id
+)
+DO
+  -- The latest clean event per customer inside this batch.
+  CREATE OR REPLACE TEMP TABLE batch_changes AS
+  SELECT
+    customer_id, op, source_ts, email, age, gender, street_address, postal_code,
+    city, state, country, traffic_source, loyalty_tier,
+    TO_HEX(MD5(TO_JSON_STRING(STRUCT(email, street_address, postal_code, city, state, country, loyalty_tier)))) AS attr_hash
+  FROM ${ref("stg_customers")}
+  WHERE batch_id = b.batch_id
+    AND ARRAY_LENGTH(dq_errors) = 0
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY lsn DESC) = 1;
+
+  -- Close the current version when the customer changed or was deleted.
+  UPDATE ${self()} AS t
+  SET valid_to = s.source_ts,
+      is_current = FALSE,
+      end_reason = IF(s.op = 'd', 'deleted', 'changed'),
+      _batch_id = b.batch_id
+  FROM batch_changes AS s
+  WHERE t.customer_id = s.customer_id
+    AND t.is_current
+    AND (s.op = 'd' OR t.attr_hash != s.attr_hash);
+
+  -- Right to be forgotten: wipe personal data from every historical version too.
+  UPDATE ${self()} AS t
+  SET email = NULL, street_address = NULL, postal_code = NULL
+  WHERE t.customer_id IN (SELECT customer_id FROM batch_changes WHERE op = 'd');
+
+  -- Open a new version for customers that now have no current version.
+  INSERT INTO ${self()} (
+    customer_id, email, age, gender, street_address, postal_code, city, state, country,
+    traffic_source, loyalty_tier, attr_hash, valid_from, valid_to, is_current, end_reason, _batch_id
+  )
+  SELECT
+    s.customer_id, s.email, s.age, s.gender, s.street_address, s.postal_code, s.city, s.state, s.country,
+    s.traffic_source, s.loyalty_tier, s.attr_hash,
+    IF(seen.customer_id IS NULL, TIMESTAMP '1900-01-01', s.source_ts) AS valid_from,
+    CAST(NULL AS TIMESTAMP) AS valid_to,
+    TRUE AS is_current,
+    CAST(NULL AS STRING) AS end_reason,
+    b.batch_id AS _batch_id
+  FROM batch_changes AS s
+  LEFT JOIN (SELECT DISTINCT customer_id FROM ${self()}) AS seen USING (customer_id)
+  LEFT JOIN (SELECT customer_id FROM ${self()} WHERE is_current) AS cur USING (customer_id)
+  WHERE s.op != 'd'
+    AND cur.customer_id IS NULL;
+END FOR;

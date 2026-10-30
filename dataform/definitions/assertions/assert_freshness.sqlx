@@ -1,0 +1,14 @@
+config {
+  type: "assertion",
+  tags: ["assertions"],
+  description: "Gold must be fresh: the newest order date in gold is at most 3 days behind the newest business date the source delivered."
+}
+
+SELECT
+  (SELECT DATE(MAX(sim_to)) FROM ${ref("manifests")}) AS newest_source_date,
+  (SELECT MAX(order_date) FROM ${ref("fact_order_line")}) AS newest_gold_date
+FROM (SELECT 1)
+WHERE DATE_DIFF(
+        (SELECT DATE(MAX(sim_to)) FROM ${ref("manifests")}),
+        (SELECT MAX(order_date) FROM ${ref("fact_order_line")}),
+        DAY) > 3

@@ -1,0 +1,35 @@
+config {
+  type: "incremental",
+  schema: "bronze",
+  name: "reviews_raw",
+  tags: ["bronze"],
+  bigquery: {
+    partitionBy: "ingest_date",
+    clusterBy: ["batch_id"]
+  },
+  description: "Bronze: every reviews record exactly as received (initial snapshot (op = r) followed by CDC events (op = c, u, d)), plus load metadata. Append-only and never updated, so silver can always be rebuilt from here.",
+  columns: {
+    batch_id: "Batch that delivered the record (b000001, b000002 ...). Taken from the file name.",
+    ingest_date: "Simulated business date of the batch (from the landing folder name).",
+    payload: "The full event envelope as JSON: op, lsn, source_ts, entity, key, before, after.",
+    unparsed_raw: "The original line, kept only when it is not valid JSON.",
+    source_file: "gs:// path of the file the record came from.",
+    record_hash: "SHA-256 of the raw line, useful for spotting exact duplicates.",
+    loaded_at: "When this pipeline wrote the row."
+  }
+}
+
+SELECT
+  ${constants.BATCH_FROM_FILE} AS batch_id,
+  ingest_date,
+  SAFE.PARSE_JSON(raw, wide_number_mode => 'round') AS payload,
+  IF(SAFE.PARSE_JSON(raw, wide_number_mode => 'round') IS NULL, raw, NULL) AS unparsed_raw,
+  _FILE_NAME AS source_file,
+  TO_HEX(SHA256(raw)) AS record_hash,
+  CURRENT_TIMESTAMP() AS loaded_at
+FROM ${ref("ext_reviews")}
+WHERE TRIM(raw) != ''
+-- Incremental: only batches newer than the newest one already loaded.
+-- Running bronze twice in a row therefore loads nothing the second time.
+${when(incremental(),
+  `AND ${constants.BATCH_FROM_FILE} > (SELECT IFNULL(MAX(batch_id), '') FROM ${self()})`)}

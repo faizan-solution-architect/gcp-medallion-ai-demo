@@ -1,0 +1,37 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "dim_product",
+  tags: ["gold"],
+  bigquery: { clusterBy: ["product_id"] },
+  description: "Product dimension, SCD Type 2: one row per product version (price changes, delistings). Row -1 is the 'Unknown' member for orphan order lines.",
+  columns: {
+    product_sk: "Surrogate key (hash of product_id + valid_from). -1 = unknown.",
+    retail_price: "List price during this version, USD.",
+    cost: "Unit cost, USD.",
+    is_delisted: "TRUE when this version ended because the product left the catalogue."
+  },
+  assertions: { uniqueKey: ["product_sk"], nonNull: ["product_sk", "valid_from", "valid_to"] }
+}
+
+SELECT
+  FARM_FINGERPRINT(CONCAT(CAST(product_id AS STRING), '|', CAST(valid_from AS STRING))) AS product_sk,
+  product_id,
+  name AS product_name,
+  brand,
+  category,
+  department,
+  sku,
+  cost,
+  retail_price,
+  valid_from,
+  IFNULL(valid_to, TIMESTAMP '9999-12-31') AS valid_to,
+  is_current,
+  IFNULL(end_reason = 'delisted', FALSE) AS is_delisted
+FROM ${ref("products_history")}
+
+UNION ALL
+
+SELECT
+  -1, NULL, 'Unknown product', 'Unknown', 'Unknown', 'Unknown', NULL, NULL, NULL,
+  TIMESTAMP '1900-01-01', TIMESTAMP '9999-12-31', TRUE, FALSE

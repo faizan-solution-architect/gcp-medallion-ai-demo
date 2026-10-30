@@ -1,0 +1,23 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "dim_date",
+  tags: ["gold"],
+  description: "Calendar dimension: one row per day from 2018 to 2030.",
+  assertions: { uniqueKey: ["date_day"], nonNull: ["date_day"] }
+}
+
+SELECT
+  d AS date_day,
+  CAST(FORMAT_DATE('%Y%m%d', d) AS INT64) AS date_key,
+  EXTRACT(YEAR FROM d) AS year,
+  EXTRACT(QUARTER FROM d) AS quarter,
+  EXTRACT(MONTH FROM d) AS month,
+  FORMAT_DATE('%B', d) AS month_name,
+  FORMAT_DATE('%Y-%m', d) AS year_month,
+  EXTRACT(ISOWEEK FROM d) AS iso_week,
+  FORMAT_DATE('%A', d) AS day_name,
+  EXTRACT(DAYOFWEEK FROM d) IN (1, 7) AS is_weekend,
+  DATE_TRUNC(d, WEEK(MONDAY)) AS week_start,
+  DATE_TRUNC(d, MONTH) AS month_start
+FROM UNNEST(GENERATE_DATE_ARRAY(DATE '2018-01-01', DATE '2030-12-31')) AS d

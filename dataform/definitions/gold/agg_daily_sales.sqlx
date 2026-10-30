@@ -1,0 +1,74 @@
+config {
+  type: "table",
+  schema: "gold",
+  name: "agg_daily_sales",
+  tags: ["gold"],
+  bigquery: { partitionBy: "order_date", clusterBy: ["category", "customer_country"] },
+  description: "Daily sales by product category, department and customer country, with review sentiment for the same day and slice. Built for dashboards and fast chatbot answers. Optionally protected by row-level security (see post_operations).",
+  assertions: { uniqueKey: ["order_date", "category", "department", "customer_country"] }
+}
+
+WITH sales AS (
+  SELECT
+    f.order_date,
+    p.category,
+    p.department,
+    c.country AS customer_country,
+    COUNT(DISTINCT f.order_id) AS orders,
+    COUNT(*) AS order_lines,
+    COUNT(DISTINCT f.customer_id) AS customers,
+    SUM(f.gross_sales) AS gross_sales,
+    SUM(f.returned_amount) AS returned_amount,
+    SUM(f.net_revenue) AS net_revenue,
+    SUM(f.gross_margin) AS gross_margin,
+    COUNTIF(f.item_status = 'Returned') AS returned_lines,
+    COUNTIF(f.item_status = 'Cancelled') AS cancelled_lines
+  FROM ${ref("fact_order_line")} AS f
+  JOIN ${ref("dim_product")} AS p USING (product_sk)
+  JOIN ${ref("dim_customer")} AS c USING (customer_sk)
+  GROUP BY 1, 2, 3, 4
+),
+
+reviews AS (
+  SELECT
+    r.review_date AS order_date,
+    p.category,
+    p.department,
+    c.country AS customer_country,
+    COUNT(*) AS reviews,
+    AVG(r.rating) AS avg_rating,
+    AVG(r.sentiment_score) AS avg_sentiment_score
+  FROM ${ref("fact_review")} AS r
+  JOIN ${ref("dim_product")} AS p USING (product_sk)
+  JOIN ${ref("dim_customer")} AS c USING (customer_sk)
+  GROUP BY 1, 2, 3, 4
+)
+
+SELECT
+  s.*,
+  IFNULL(r.reviews, 0) AS reviews,
+  r.avg_rating,
+  r.avg_sentiment_score
+FROM sales AS s
+LEFT JOIN reviews AS r USING (order_date, category, department, customer_country)
+
+post_operations {
+  ${dataform.projectConfig.vars.rls_demo_user
+    ? `
+  -- Row-level security demo. Once ANY policy exists, users without a policy see no rows,
+  -- so first give the pipeline, the chatbot, the runner and the owner full access.
+  CREATE OR REPLACE ROW ACCESS POLICY full_access ON ${self()}
+  GRANT TO (
+    "serviceAccount:${dataform.projectConfig.vars.dataform_sa}",
+    "serviceAccount:${dataform.projectConfig.vars.chatbot_sa}",
+    "serviceAccount:${dataform.projectConfig.vars.runner_sa}",
+    "user:${dataform.projectConfig.vars.owner_email}"
+  )
+  FILTER USING (TRUE);
+
+  -- The demo viewer only sees United States rows.
+  CREATE OR REPLACE ROW ACCESS POLICY us_only ON ${self()}
+  GRANT TO ("user:${dataform.projectConfig.vars.rls_demo_user}")
+  FILTER USING (customer_country = 'United States');`
+    : `SELECT 1 -- row-level security demo is off (set RLS_DEMO_USER in config.env to turn it on)`}
+}

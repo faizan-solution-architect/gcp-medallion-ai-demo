@@ -1,0 +1,52 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "sales",
+  tags: ["semantic"],
+  description: "Sales at order-line grain in business terms. One row per item sold. Use for revenue, margin, returns, top products, category and country analysis. Money is in USD.",
+  columns: {
+    order_date: "Date the order was placed.",
+    order_id: "Order number. Count distinct order_id for number of orders.",
+    order_item_id: "Order line number. One row per item.",
+    customer_id: "Anonymous customer number. Count distinct for number of customers.",
+    item_status: "Processing, Shipped, Complete, Returned or Cancelled.",
+    product_name: "Product name as it was when the order was placed.",
+    brand: "Product brand.",
+    category: "Product category, e.g. Jeans, Tops & Tees, Outerwear & Coats.",
+    department: "Men or Women.",
+    list_price_usd: "Catalogue price at the time of the order, USD.",
+    customer_country: "Customer's country at the time of the order.",
+    customer_state: "Customer's state or region at the time of the order.",
+    customer_age_band: "18-24, 25-34, 35-44, 45-54, 55-64, 65+.",
+    traffic_source: "How the customer first arrived: Search, Organic, Facebook, Email, Display.",
+    gross_sales_usd: "Sale price, 0 if cancelled.",
+    returned_amount_usd: "Value of returned items.",
+    net_revenue_usd: "Gross sales minus returns. THE revenue metric.",
+    gross_margin_usd: "Net revenue minus unit cost.",
+    is_returned: "TRUE if the item was returned."
+  }
+}
+
+SELECT
+  f.order_date,
+  f.order_id,
+  f.order_item_id,
+  f.customer_id,
+  f.item_status,
+  p.product_name,
+  p.brand,
+  p.category,
+  p.department,
+  p.retail_price AS list_price_usd,
+  c.country AS customer_country,
+  c.state AS customer_state,
+  c.age_band AS customer_age_band,
+  c.traffic_source,
+  f.gross_sales AS gross_sales_usd,
+  f.returned_amount AS returned_amount_usd,
+  f.net_revenue AS net_revenue_usd,
+  f.gross_margin AS gross_margin_usd,
+  f.item_status = 'Returned' AS is_returned
+FROM ${ref("fact_order_line")} AS f
+JOIN ${ref("dim_product")} AS p USING (product_sk)
+JOIN ${ref("dim_customer")} AS c USING (customer_sk)

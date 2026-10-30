@@ -1,0 +1,29 @@
+config {
+  type: "view",
+  schema: "semantic",
+  name: "customer_profile",
+  tags: ["semantic"],
+  description: "One row per active customer with RFM segment. No names, emails or addresses. Use for segmentation, loyalty, recency and customer value questions.",
+  columns: {
+    segment: "Champions, Loyal, New or promising, At risk, Hibernating, Needs attention.",
+    recency_days: "Days since the customer's last order (relative to the latest date in the data).",
+    frequency: "Number of orders.",
+    monetary_usd: "Lifetime net revenue, USD.",
+    loyalty_tier: "bronze, silver, gold or none."
+  }
+}
+
+SELECT
+  customer_id,
+  country,
+  age_band,
+  loyalty_tier,
+  segment,
+  last_order_date,
+  recency_days,
+  frequency,
+  monetary AS monetary_usd,
+  r_score,
+  f_score,
+  m_score
+FROM ${ref("agg_customer_rfm")}

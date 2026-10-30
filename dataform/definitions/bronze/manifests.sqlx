@@ -1,0 +1,18 @@
+config {
+  type: "incremental",
+  schema: "bronze",
+  name: "manifests",
+  tags: ["bronze"],
+  description: "Durable copy of every batch manifest, used for reconciliation (manifest rows = bronze rows).",
+  assertions: {
+    uniqueKey: ["batch_id", "entity"]
+  }
+}
+
+SELECT
+  batch_id, entity, load_pattern, row_count, sha256, sim_from, sim_to, extracted_at,
+  ingest_date,
+  CURRENT_TIMESTAMP() AS loaded_at
+FROM ${ref("ext_manifests")}
+${when(incremental(),
+  `WHERE batch_id > (SELECT IFNULL(MAX(batch_id), '') FROM ${self()})`)}

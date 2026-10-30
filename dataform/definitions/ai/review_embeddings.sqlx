@@ -1,0 +1,6 @@
+config {
+  type: "declaration",
+  schema: "ai",
+  name: "review_embeddings",
+  description: "Written by ai/embed_reviews.py. One embedding vector per review version, used by the chatbot's review search."
+}

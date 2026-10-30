@@ -1,0 +1,20 @@
+config {
+  type: "operations",
+  schema: "bronze",
+  name: "ext_customers",
+  hasOutput: true,
+  tags: ["sources"],
+  description: "External table over gs://<bucket>/landing/customers/. One raw JSON line per row, partitioned by ingest_date from the folder name. Nothing is copied: BigQuery reads the files where they are."
+}
+
+-- Read every line as one string column called `raw`.
+-- The CSV format with an unusual delimiter (þ) and no quote character is a
+-- standard trick to load each JSON line untouched; bronze parses it later.
+CREATE OR REPLACE EXTERNAL TABLE ${self()} (raw STRING)
+WITH PARTITION COLUMNS (ingest_date DATE)
+OPTIONS (
+  format = 'CSV',
+  field_delimiter = 'þ',
+  quote = '',
+  ${constants.landingUris("customers")}
+)

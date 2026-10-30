@@ -1,0 +1,36 @@
+config {
+  type: "view",
+  schema: "ops",
+  name: "batch_log",
+  tags: ["ops"],
+  description: "One row per batch per entity: what the extractor says it sent (manifest), what landed in bronze, and what was quarantined in silver. The first place to look after a run."
+}
+
+WITH bronze_counts AS (
+  ${constants.ENTITIES.map(e => `
+  SELECT '${e}' AS entity, batch_id, COUNT(*) AS bronze_rows
+  FROM ${ref(e + "_raw")}
+  GROUP BY batch_id`).join("\n  UNION ALL")}
+),
+
+quarantine_counts AS (
+  SELECT entity, batch_id, COUNT(*) AS quarantined_rows
+  FROM ${ref("dq_quarantine")}
+  GROUP BY entity, batch_id
+)
+
+SELECT
+  m.batch_id,
+  m.entity,
+  m.load_pattern,
+  m.ingest_date AS business_date,
+  m.sim_from,
+  m.sim_to,
+  m.row_count AS manifest_rows,
+  IFNULL(b.bronze_rows, 0) AS bronze_rows,
+  IFNULL(q.quarantined_rows, 0) AS quarantined_rows,
+  m.row_count = IFNULL(b.bronze_rows, 0) AS reconciled,
+  m.extracted_at
+FROM ${ref("manifests")} AS m
+LEFT JOIN bronze_counts AS b USING (entity, batch_id)
+LEFT JOIN quarantine_counts AS q USING (entity, batch_id)

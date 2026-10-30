@@ -1,0 +1,77 @@
+config {
+  type: "operations",
+  schema: "silver",
+  name: "reviews",
+  hasOutput: true,
+  tags: ["silver"],
+  description: "Current state of every product review. Built by a conditional MERGE that applies CDC events: the newest event (highest lsn) wins, older or duplicate events are ignored, and deletes are soft (_is_deleted). Re-running is safe: already-applied batches are skipped."
+}
+
+-- 1) Create the table the first time (no-op afterwards).
+CREATE TABLE IF NOT EXISTS ${self()} (
+  review_id INT64,
+  order_item_id INT64,
+  order_id INT64,
+  customer_id INT64,
+  product_id INT64,
+  rating INT64,
+  review_text STRING,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  _lsn INT64,
+  _source_ts TIMESTAMP,
+  _is_deleted BOOL,
+  _deleted_at TIMESTAMP,
+  _first_batch_id STRING,
+  _last_batch_id STRING,
+  _updated_at TIMESTAMP
+)
+CLUSTER BY review_id;
+
+-- 2) Apply every new clean event.
+MERGE ${self()} AS t
+USING (
+  SELECT *
+  FROM ${ref("stg_reviews")}
+  WHERE batch_id > (SELECT IFNULL(MAX(_last_batch_id), '') FROM ${self()})
+    AND ARRAY_LENGTH(dq_errors) = 0
+  -- Several events for the same key (duplicates, or created then updated):
+  -- keep only the newest one.
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY review_id ORDER BY lsn DESC, batch_id DESC) = 1
+) AS s
+ON t.review_id = s.review_id
+
+-- A delete that is newer than what we hold: soft delete.
+WHEN MATCHED AND s.lsn > t._lsn AND s.op = 'd' THEN UPDATE SET
+    _is_deleted = TRUE,
+    _deleted_at = s.source_ts,
+    _lsn = s.lsn,
+    _source_ts = s.source_ts,
+    _last_batch_id = s.batch_id,
+    _updated_at = CURRENT_TIMESTAMP()
+
+-- An insert/update/snapshot row that is newer than what we hold: overwrite.
+WHEN MATCHED AND s.lsn > t._lsn THEN UPDATE SET
+    order_item_id = s.order_item_id,
+    order_id = s.order_id,
+    customer_id = s.customer_id,
+    product_id = s.product_id,
+    rating = s.rating,
+    review_text = s.review_text,
+    created_at = s.created_at,
+    updated_at = s.updated_at,
+    _lsn = s.lsn,
+    _source_ts = s.source_ts,
+    _is_deleted = FALSE,
+    _deleted_at = NULL,
+    _last_batch_id = s.batch_id,
+    _updated_at = CURRENT_TIMESTAMP()
+
+-- A key we have never seen: insert it (unless the first thing we see is a delete).
+WHEN NOT MATCHED AND s.op != 'd' THEN INSERT (
+    review_id, order_item_id, order_id, customer_id, product_id, rating, review_text, created_at, updated_at,
+    _lsn, _source_ts, _is_deleted, _deleted_at, _first_batch_id, _last_batch_id, _updated_at
+  ) VALUES (
+    s.review_id, s.order_item_id, s.order_id, s.customer_id, s.product_id, s.rating, s.review_text, s.created_at, s.updated_at,
+    s.lsn, s.source_ts, FALSE, NULL, s.batch_id, s.batch_id, CURRENT_TIMESTAMP()
+  );
