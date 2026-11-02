@@ -70,5 +70,5 @@ post_operations {
   CREATE OR REPLACE ROW ACCESS POLICY us_only ON ${self()}
   GRANT TO ("user:${dataform.projectConfig.vars.rls_demo_user}")
   FILTER USING (customer_country = 'United States');`
-    : `SELECT 1 -- row-level security demo is off (set RLS_DEMO_USER in config.env to turn it on)`}
+    : `SELECT 1`}
 }
