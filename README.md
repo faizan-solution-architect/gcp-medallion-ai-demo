@@ -224,4 +224,4 @@ Source data is Google's public `bigquery-public-data.thelook_ecommerce` dataset 
 
 ---
 
-**Built by Faizan Zulfiqar**, Senior Data Engineer. Available for data platform, analytics engineering and AI-on-data projects.
+**Built by Faizan Zulfiqar**, Senior Data Engineer.
