@@ -47,9 +47,14 @@ def _dag(tags: list[str], engine: str, full_refresh: bool) -> None:
 
 
 def _ai() -> None:
+    """AI enrichment + embeddings. Failures here are reported but never stop the pipeline:
+    gold and the chatbot work without fresh labels, and the next run catches up."""
     from ai import embed_reviews, enrich_reviews
-    enrich_reviews.main()
-    embed_reviews.main()
+    for name, job in (("AI enrichment", enrich_reviews.main), ("Embeddings", embed_reviews.main)):
+        try:
+            job()
+        except Exception as exc:
+            print(f"  WARNING: {name} did not finish ({str(exc)[:200]}). Continuing without it.")
 
 
 def _extract(args: list[str]) -> None:

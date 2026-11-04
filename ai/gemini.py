@@ -13,6 +13,10 @@ from google.genai import errors
 
 from common.config import secret, settings
 
+class DailyQuotaExceeded(RuntimeError):
+    """The free tier's DAILY limit is used up. Retrying won't help until it resets."""
+
+
 _client: genai.Client | None = None
 _last_call = 0.0
 
@@ -43,6 +47,11 @@ def with_retry(fn, *args, attempts: int = 5, **kwargs):
             return fn(*args, **kwargs)
         except errors.APIError as exc:
             code = getattr(exc, "code", None)
+            text = str(exc)
+            if code == 429 and ("PerDay" in text or "per day" in text.lower()):
+                raise DailyQuotaExceeded(
+                    "Gemini free-tier daily limit reached; it resets within 24 hours."
+                ) from exc
             if code in (429, 500, 502, 503, 504) and attempt < attempts:
                 print(f"    Gemini returned {code}; waiting {delay:.0f}s (attempt {attempt}/{attempts})")
                 time.sleep(delay)

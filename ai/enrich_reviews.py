@@ -153,12 +153,20 @@ def main() -> None:
     labelled, errors = [], []
     for i in range(0, len(todo), s.enrich_batch_size):
         batch = todo[i:i + s.enrich_batch_size]
-        rows, err = _label(batch)
+        n = i // s.enrich_batch_size + 1
+        try:
+            rows, err = _label(batch)
+        except gemini.DailyQuotaExceeded as exc:
+            print(f"  {exc} Stopping here; the rest is labelled on a later run.")
+            break
+        except Exception as exc:  # any other API problem: log it and keep going
+            rows, err = [], {"review_ids": [r["review_id"] for r in batch], "prompt_version": PROMPT_VERSION,
+                             "model": s.gemini_model, "error": str(exc)[:2000], "raw_response": "",
+                             "failed_at": datetime.now(timezone.utc).isoformat()}
         labelled += rows
         if err:
             errors.append(err)
-        print(f"  batch {i // s.enrich_batch_size + 1}: {len(rows)}/{len(batch)} labelled"
-              + (" (error logged)" if err else ""))
+        print(f"  batch {n}: {len(rows)}/{len(batch)} labelled" + (" (error logged)" if err else ""))
     # Load jobs are free; streaming inserts are not.
     _load(bq, f"{s.project_id}.ai.review_enrichment", labelled)
     _load(bq, f"{s.project_id}.ai.enrichment_errors", errors)

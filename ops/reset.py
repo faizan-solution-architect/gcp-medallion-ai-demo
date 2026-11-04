@@ -2,6 +2,7 @@
 
     python -m ops.reset            # asks for confirmation
     python -m ops.reset --yes
+    python -m ops.reset --yes --keep-ai   # keep AI labels + embeddings (saves free-tier quota)
 
 What it deletes:  every file under landing/ and state/ in the bucket, and every
 BigQuery dataset of the project (bronze, silver, gold, semantic, ai, ops,
@@ -24,6 +25,8 @@ from ops import setup_bq
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--yes", action="store_true")
+    p.add_argument("--keep-ai", action="store_true",
+                   help="keep the ai dataset: the same reviews come back after init, so they are not re-sent to Gemini")
     args = p.parse_args()
     s = settings()
     if not args.yes:
@@ -41,6 +44,9 @@ def main() -> None:
 
     bq = bigquery.Client(project=s.project_id, location=s.bq_location)
     for name in setup_bq.DATASETS:
+        if args.keep_ai and name == "ai":
+            print("Kept dataset ai (labels and embeddings are reused after init)")
+            continue
         bq.delete_dataset(f"{s.project_id}.{name}", delete_contents=True, not_found_ok=True)
         print(f"Deleted dataset {name}")
 

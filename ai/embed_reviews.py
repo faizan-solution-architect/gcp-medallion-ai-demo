@@ -17,7 +17,7 @@ from google.genai import types
 from ai import gemini
 from common.config import settings
 
-BATCH = 100
+BATCH = 50   # the free tier counts each text in a batch toward the per-minute limit
 
 
 def embed(texts: list[str], task: str) -> list[list[float]]:
@@ -47,19 +47,27 @@ def main() -> None:
         bigquery.ScalarQueryParameter("lim", "INT64", s.embed_max_per_run),
     ])).result())
     print(f"Embeddings: {len(rows)} review(s) to embed with {s.embed_model}")
-    out = []
     now = datetime.now(timezone.utc).isoformat()
+    stored = 0
     for i in range(0, len(rows), BATCH):
         chunk = rows[i:i + BATCH]
-        vectors = embed([r.review_text for r in chunk], "RETRIEVAL_DOCUMENT")
-        for r, v in zip(chunk, vectors):
-            out.append({"review_id": r.review_id, "review_lsn": r.review_lsn, "model": s.embed_model,
-                        "dims": len(v), "embedding": v, "embedded_at": now})
-        print(f"  {min(i + BATCH, len(rows))}/{len(rows)}")
-    if out:
+        try:
+            vectors = embed([r.review_text for r in chunk], "RETRIEVAL_DOCUMENT")
+        except gemini.DailyQuotaExceeded as exc:
+            print(f"  {exc} Stopping here; {stored} stored, the rest is embedded on a later run.")
+            break
+        except Exception as exc:
+            print(f"  Embedding failed ({str(exc)[:200]}). Stopping here; {stored} stored.")
+            break
+        out = [{"review_id": r.review_id, "review_lsn": r.review_lsn, "model": s.embed_model,
+                "dims": len(v), "embedding": v, "embedded_at": now}
+               for r, v in zip(chunk, vectors)]
+        # Save after every batch, so a rate-limit failure never loses finished work.
         bq.load_table_from_json(out, f"{p}.ai.review_embeddings",
                                 job_config=bigquery.LoadJobConfig(write_disposition="WRITE_APPEND")).result()
-    print(f"Embeddings done: {len(out)} stored.")
+        stored += len(out)
+        print(f"  {stored}/{len(rows)} stored")
+    print(f"Embeddings done: {stored} stored.")
 
 
 if __name__ == "__main__":

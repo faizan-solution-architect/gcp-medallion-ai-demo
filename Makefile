@@ -4,13 +4,15 @@
 # they call .venv/bin/python directly.
 #
 #   make on     start everything: load data (init or advance), then open the chatbot
+#   make on SKIP_AI=1   same, but skip the Gemini step (e.g. daily quota used up)
 #   make chat   open the chatbot only (no new data)
-#   make off    wipe all data back to zero (infrastructure is kept)
+#   make off    wipe pipeline data back to zero (keeps infrastructure and AI results)
+#   make off-all  wipe everything including AI labels and embeddings
 # =====================================================================
 PY := .venv/bin/python
 SHELL := /bin/bash
 
-.PHONY: help on chat off status setup check test bootstrap secrets init advance dag ai deploy evals teardown _venv
+.PHONY: help on on-noai chat off off-all status setup check test bootstrap secrets init advance dag ai deploy evals teardown _venv
 
 help:       ## list the commands
 	@grep -E '^[a-z_-]+:.*##' Makefile | sed 's/:.*## /\t/' | expand -t 12
@@ -19,13 +21,15 @@ _venv:
 	@test -x $(PY) || { echo "No .venv found. Run: make setup"; exit 1; }
 	@test -f config.env -a -f .env || { echo "config.env or .env missing (see config.env.example / .env.example)"; exit 1; }
 
+AI_FLAG := $(if $(SKIP_AI),--skip-ai,)
+
 on: _venv   ## load data (init if empty, else advance), then open the chatbot
 	@if $(PY) -m extractor status | grep -q "No replay yet"; then \
 	  echo "==> No data yet: running the first load (init)"; \
-	  $(PY) -m ops.run_pipeline init; \
+	  $(PY) -m ops.run_pipeline $(AI_FLAG) init; \
 	else \
 	  echo "==> Data already loaded: delivering the next batch (advance)"; \
-	  $(PY) -m ops.run_pipeline advance; \
+	  $(PY) -m ops.run_pipeline $(AI_FLAG) advance; \
 	fi
 	@$(MAKE) --no-print-directory chat
 
@@ -35,8 +39,16 @@ chat: _venv ## open the chatbot locally at http://localhost:8501 (Ctrl+C to stop
 	@set -a; source ./config.env; source ./.env; set +a; \
 	cd chatbot && ../$(PY) -m streamlit run app.py
 
-off: _venv  ## delete ALL data and recreate empty datasets (keeps infrastructure)
-	@echo "==> Wiping all data back to zero"
+on-noai: _venv ## same as 'make on' but skips the Gemini step
+	@$(MAKE) --no-print-directory on SKIP_AI=1
+
+off: _venv  ## wipe pipeline data to zero; keeps infrastructure and AI results (saves quota)
+	@echo "==> Wiping pipeline data back to zero (AI labels and embeddings kept)"
+	$(PY) -m ops.reset --yes --keep-ai
+	@echo "==> Off. Run 'make on' to start again from zero."
+
+off-all: _venv ## wipe everything, including AI labels and embeddings
+	@echo "==> Wiping ALL data, including AI results"
 	$(PY) -m ops.reset --yes
 	@echo "==> Off. Run 'make on' to start again from zero."
 
